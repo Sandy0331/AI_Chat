@@ -3,7 +3,7 @@ from pydantic import BaseModel
 from llm import chat, client, stream_chat
 from fastapi.openapi.docs import get_swagger_ui_html
 from kb import collection
-from tools import tools, tools_map
+from tools import tools, tools_map, safe_run
 import json, time, os
 from fastapi.responses import StreamingResponse, FileResponse
 
@@ -106,10 +106,14 @@ def serve_frontend():
 """
 @app.post("/agent")
 def agent(req: ChatReq):
-    messages = [{"role": "user", "content": req.question}]
+    messages = [
+        {"role": "system", "content": "你是助手，需要计算或查时间调用工具，不要自己猜"},
+        {"role": "user", "content": req.question}
+    ]
 
     max_steps = 5                # 防死循环保护
     tool_used = []               # 用列表收集调用了的工具名，便于溯源
+    fail_streak = 0              # 连续失败工具调用次数，用于连续失败保护
     for step in range(max_steps):
         # 问大模型要不要调工具，一轮思考 # 非一轮：观察，思考
         resp = client.chat.completions.create(
@@ -121,20 +125,26 @@ def agent(req: ChatReq):
 
         if not msg.tool_calls:            # 决定这轮不调工具，行动
             # 返回最终答复、调用链与推理步数可溯源
-            return {"answer": msg.content, "tool_used": tool_used, "steps": step + 1}
+            return {"answer": msg.content or "", "tool_used": tool_used, "steps": step + 1}
 
         else:                                  # 决定这轮调工具
             messages.append(msg)               # 把大模型的这轮“决定”放进对话历史
             for call in msg.tool_calls:         # 支持多工具并行调用
                 func_tool = call.function.name
                 tool_used.append(func_tool)
-                args = json.loads(call.function.arguments)
-                result = tools_map[func_tool](**args)   # 调用执行工具函数，行动
+                try:                                                      # 防止args参数不是合法JSON，""、None、大模型幻觉缺个“{”或者多个“，”
+                    args = json.loads(call.function.arguments or "{}")
+                except json.JSONDecodeError:
+                    args = {}
+                ok, result = safe_run(func_tool, args)         # 安全的调用执行工具函数，ok反馈是否有错误，行动
+                fail_streak = 0 if ok else fail_streak + 1    # 连续失败累计，如果中间成功了清零
 
                 # 下一轮大模型根据这次结果进行决策 -- 将该工具在msg中的id，以及使用该工具后的返回结果加进对话历史
                 messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
-
-    # 超过最大步数还没结束
+            if fail_streak >= 2:       # 连续失败保护
+                # 连续失败，防大模型幻觉
+                return {"answer": "工具连续调用失败，已中止，请换个说法", "tool_used": tool_used, "steps": step + 1}
+    # 超过最大步数还没结束，防大模型幻觉
     return {"answer": "已达到最大推理步数（防死循环保护）", "tool_used": tool_used, "steps": max_steps }
 
 @app.get("/stream_demo")

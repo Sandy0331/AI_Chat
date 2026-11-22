@@ -6,10 +6,10 @@ def get_current_time() ->str:
 
 def calculate(expression: str) -> str:
     """计算数学表达式，比如 ‘23 * 45 + 1’ """
-    try:
-        return str(eval(expression))  # demo 用 eval，生产环境别这么干
-    except Exception as e:
-        return f"计算失败：{e}"
+    allowed = set("0123456789+-*/(). %")     # 定义了允许出现的字符集：数字、加减乘除、括号、小数点、空格、百分号
+    if not set(expression) <= allowed:        # 判断传进来的表达式里的所有字符，是不是都在 allowed 集合里面
+        raise ValueError("表达式包含不允许的字符")      # 如果包含 a、b、_、[ 等任何不在白名单里的字符，直接抛出 ValueError 拒绝执行
+    return eval(expression, {"__builtins__": {}}, {})    # 在求值时，这个表达式只能用最基础的数学运算，不能用任何 Python 提供的工具函数
 
 # 把函数的“说明书”写给大模型看（JSON Schema 格式）
 tools = [
@@ -40,8 +40,28 @@ tools = [
                 "required" : ["expression"]     # 传参（必填），因为可能需要多个传参所以是列表
             }
         }
-    }
+    },
 ]
 
 # 函数名 -> 实际函数 的映射
 tools_map = {"get_current_time" : get_current_time, "calculate" : calculate}
+
+
+"""
+    执行工具，任何异常都转成 (False, 错误说明)，绝不向上抛
+"""
+def safe_run(name, args):
+    if not isinstance(args, dict):                               # 不是python对象无法 **args 传参给工具函数
+        return False, f"参数必须是对象，收到的是{type(args).__name__}"
+    if name not in tools_map:                                     # 模型幻觉出一个工具名，工具名不存在
+        return False, f"工具{name}不存在，可用工具:{','.join(tools_map.keys())}"
+    try:
+        out = tools_map[name](**args)
+    except TypeError as e:                           # 参数与工具签名不匹配
+        return False, f"参数与工具签名不匹配：{e}"        # 获取到底哪出错的具体原因
+    except Exception as e:                           # 捕获除了参数类型错误之外的所有其他异常
+        return False, f"{type(e).__name__}：{e}"     # 获取异常的类型名和具体错误信息
+    if out is None:                                 # 成功了，但是这个函数没有返回值
+        return True, "工具执行完成，无返回值"
+    return True, str(out)
+
