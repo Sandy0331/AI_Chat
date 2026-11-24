@@ -1,3 +1,5 @@
+from idlelib import history
+
 from fastapi import FastAPI
 from pydantic import BaseModel
 from llm import chat, client, stream_chat
@@ -7,13 +9,14 @@ from tools import tools, tools_map, safe_run
 import json, time, os
 from fastapi.responses import StreamingResponse, FileResponse
 
-
+SESSIONS = {}             # 全局字典，用来存所有session_id的聊天记录
 # 创建FastAPI实例
 app = FastAPI(title="Chat API")
 
 # 定义请求体格式（Pydantic）
 class ChatReq(BaseModel):
     question: str
+    session_id: str = "default"     # 用于区分不同“聊天主题”或“聊天会话”
 
 """
    功能：裸模型对话
@@ -106,10 +109,12 @@ def serve_frontend():
 """
 @app.post("/agent")
 def agent(req: ChatReq):
-    messages = [
-        {"role": "system", "content": "你是助手，需要计算或查时间调用工具，不要自己猜"},
-        {"role": "user", "content": req.question}
-    ]
+    history = SESSIONS.get(req.session_id,[])[-10:]      # 取最近十条的历史消息，如果是新会话或新用户返回空列表[]
+    messages = (
+        [{"role": "system", "content": "你是助手，需要计算或查时间调用工具，不要自己猜"}]
+        + history
+        + [{"role": "user", "content": req.question}]
+    )
 
     max_steps = 5                # 防死循环保护
     tool_used = []               # 用列表收集调用了的工具名，便于溯源
@@ -123,9 +128,15 @@ def agent(req: ChatReq):
         )
         msg = resp.choices[0].message
 
-        if not msg.tool_calls:            # 决定这轮不调工具，行动
+        if not msg.tool_calls:               # 决定这轮不调工具，行动
+            answer = msg.content or ""        # 大模型没有给出结语时的兜底保护
+            SESSIONS.setdefault(req.session_id, []).extend([       # 把这轮问题还有回答拼接进req.session_id的历史消息列表中
+                {"role": "user", "content": req.question},
+                {"role": "assistant", "content": answer}
+            ])
+            SESSIONS[req.session_id] = SESSIONS[req.session_id][-10:]  # 只取最近10条历史消息，即5轮问答
             # 返回最终答复、调用链与推理步数可溯源
-            return {"answer": msg.content or "", "tool_used": tool_used, "steps": step + 1}
+            return {"answer": answer, "tool_used": tool_used, "steps": step + 1}
 
         else:                                  # 决定这轮调工具
             messages.append(msg)               # 把大模型的这轮“决定”放进对话历史
@@ -147,13 +158,14 @@ def agent(req: ChatReq):
     # 超过最大步数还没结束，防大模型幻觉
     return {"answer": "已达到最大推理步数（防死循环保护）", "tool_used": tool_used, "steps": max_steps }
 
-@app.get("/stream_demo")
-def stream_demo():
-    def gen():
-        for i in range(5):
-            yield f"第{i}段\n"
-            time.sleep(1)
-    return StreamingResponse(gen(), media_type="text/plain")
+
+"""
+    清理 session_id 对应的历史消息列表接口
+"""
+@app.delete("/session/{session_id}")
+def clear_session(session_id: str):
+    removed = SESSIONS.pop(session_id, None)               # 删除字典session_id对应的键值对，如果字典中没有，返回None
+    return {"ok": True, "cleared": removed is not None}   # 如果session_id不存在，它的历史消息列表都不存在，不用删
 
 
 
