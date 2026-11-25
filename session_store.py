@@ -1,0 +1,24 @@
+import redis, json
+
+r = redis.Redis(host="127.0.0.1", port=6379, db=0, decode_responses=True)
+
+HISTORY_LIMIT = 10  # 保留最近 10 条（5轮）
+SESSION_TTL = 1800  # 30分钟不活跃过期
+
+def _key(sid: str) -> str:
+    return f"session:{sid}:history"
+
+def load_session(sid: str):
+    raw = r.lrange(_key(sid), -HISTORY_LIMIT, -1)   # 取出来的是列表，列表中包含字符串
+    return [json.loads(x) for x in raw]   # 转字典存列表
+
+def save_turn(sid: str, question: str, answer: str):
+    key = _key(sid)
+    r.rpush(key,json.dumps({"role": "user", "content": question }, ensure_ascii = False))  # 字典转字符串
+    r.rpush(key,json.dumps({"role": "assistant","content": answer}, ensure_ascii = False))   # 先存进去，再截取最近10条
+    r.ltrim(key, -HISTORY_LIMIT, -1)   # 截取最新10条
+    r.expire(key, SESSION_TTL)        # 设置过期时间
+
+def clear_history(sid: str) ->bool:
+    return r.delete(_key(sid)) > 0   # 返回的是成功删除的数量
+

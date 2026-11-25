@@ -6,10 +6,10 @@ from llm import chat, client, stream_chat
 from fastapi.openapi.docs import get_swagger_ui_html
 from kb import collection
 from tools import tools, tools_map, safe_run
+from session_store import load_session, save_turn, clear_history
 import json, time, os
 from fastapi.responses import StreamingResponse, FileResponse
 
-SESSIONS = {}             # 全局字典，用来存所有session_id的聊天记录
 # 创建FastAPI实例
 app = FastAPI(title="Chat API")
 
@@ -109,7 +109,7 @@ def serve_frontend():
 """
 @app.post("/agent")
 def agent(req: ChatReq):
-    history = SESSIONS.get(req.session_id,[])[-10:]      # 取最近十条的历史消息，如果是新会话或新用户返回空列表[]
+    history = load_session(req.session_id)     # 读取session_id会话历史列表
     messages = (
         [{"role": "system", "content": "你是助手，需要计算或查时间调用工具，不要自己猜"}]
         + history
@@ -130,11 +130,8 @@ def agent(req: ChatReq):
 
         if not msg.tool_calls:               # 决定这轮不调工具，行动
             answer = msg.content or ""        # 大模型没有给出结语时的兜底保护
-            SESSIONS.setdefault(req.session_id, []).extend([       # 把这轮问题还有回答拼接进req.session_id的历史消息列表中
-                {"role": "user", "content": req.question},
-                {"role": "assistant", "content": answer}
-            ])
-            SESSIONS[req.session_id] = SESSIONS[req.session_id][-10:]  # 只取最近10条历史消息，即5轮问答
+            save_turn(req.session_id, req.question, answer)  # 把这轮问答追加到Redis-key历史消息列表
+
             # 返回最终答复、调用链与推理步数可溯源
             return {"answer": answer, "tool_used": tool_used, "steps": step + 1}
 
@@ -164,8 +161,7 @@ def agent(req: ChatReq):
 """
 @app.delete("/session/{session_id}")
 def clear_session(session_id: str):
-    removed = SESSIONS.pop(session_id, None)               # 删除字典session_id对应的键值对，如果字典中没有，返回None
-    return {"ok": True, "cleared": removed is not None}   # 如果session_id不存在，它的历史消息列表都不存在，不用删
+    return {"ok": True, "cleared": clear_history(session_id)}
 
 
 
