@@ -52,13 +52,14 @@ def search_api(q: str, k: int=2):
    技术：检索增强生成
    实现：创建对话请求
         用户提问后先去私有知识库（collect）中去检索语义最相近的几条资料
-        后把资料连同用户问题一起传给大模型，让他根据资料去回答         
+        后把资料连同用户问题一起传给大模型，让他根据资料去回答，并返回引用溯源         
 """
 @app.post("/ask")
 def ask(req: ChatReq):
     # 先检索
-    results = collection.query(query_texts=[req.question], n_results = 2)
-    context = "\n".join(results["documents"][0])
+    context, metas = search_api(req.question)
+   # results = collection.query(query_texts=[req.question], n_results = 2)
+   # context = "\n".join(results["documents"][0])
 
     # 把资料和问题拼进prompt
     resp = client.chat.completions.create(
@@ -70,7 +71,10 @@ def ask(req: ChatReq):
              "content" : f"参考资料：\n{context}\n\n问题：{req.question}"}
         ]
     )
-    return {"answer" : resp.choices[0].message.content,"context" : context}
+    sources = [m.get("source", "未知") for m in metas]
+    sources = list(dict.fromkeys(sources))  # 去重
+
+    return {"answer" : resp.choices[0].message.content,"context" : context, "sources": sources}
 
 """
     加了引用溯源和SSE流式输出版本的 RAG问答系统

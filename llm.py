@@ -1,7 +1,6 @@
 import os, time
 from openai import OpenAI
 from dotenv import load_dotenv
-from kb import collection
 
 
 load_dotenv()     # 从 .env 读 key,并加载到项目环境变量中

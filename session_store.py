@@ -16,7 +16,7 @@ def save_turn(sid: str, question: str, answer: str):
     key = _key(sid)
     r.rpush(key,json.dumps({"role": "user", "content": question }, ensure_ascii = False))  # 字典转字符串
     r.rpush(key,json.dumps({"role": "assistant","content": answer}, ensure_ascii = False))   # 先存进去，再截取最近10条
-    r.ltrim(key, -HISTORY_LIMIT, -1)   # 截取最新10条
+    r.ltrim(key, -HISTORY_LIMIT, -1)   # 裁剪最新10条
     r.expire(key, SESSION_TTL)        # 设置过期时间
 
 def clear_history(sid: str) ->bool:
