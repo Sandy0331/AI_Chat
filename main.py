@@ -66,11 +66,12 @@ def ask(req: ChatReq):
         model = "deepseek-chat",
         messages = [
             {"role" : "system",
-             "content" : "你是公司助手。只能按照下面的参考资料回答；如果参考资料里没有相关信息，就回答‘资料中未提及"},
+             "content" : "你是公司助手。只能按照下面的参考资料回答；参考资料中若出现与提问用词不同但指向同一事项的表述（如同义词、俗称、正式名），视为资料中已包含相关内容，必须依据它来回答。'最后一天''返程当天''返回当日'均指同一事项。只有在资料中确实不存在任何相关表述时，才可以使用'资料中未提及'。"},
             {"role" : "user",
              "content" : f"参考资料：\n{context}\n\n问题：{req.question}"}
         ]
     )
+
     sources = [m.get("source", "未知") for m in metas]
     sources = list(dict.fromkeys(sources))  # 去重
 
