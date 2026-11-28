@@ -12,11 +12,9 @@ client = chromadb.PersistentClient(path="./chroma_db")
 # 创建集合
 collection = client.get_or_create_collection(
     name="company_kb",
+    metadata={"hnsw:space": "cosine"},
     embedding_function=ef
 )
-
-
-
 
 
 # 增加数据

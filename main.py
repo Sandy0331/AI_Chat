@@ -2,7 +2,7 @@ from idlelib import history
 
 from fastapi import FastAPI
 from pydantic import BaseModel
-from llm import chat, client, stream_chat
+from llm import chat_async, client, stream_chat_async
 from fastapi.openapi.docs import get_swagger_ui_html
 from kb import collection
 from tools import tools, tools_map, safe_run
@@ -25,8 +25,8 @@ class ChatReq(BaseModel):
 """
 
 @app.post("/chat")
-def chat_api(req: ChatReq):     # 接收前端传过来的 JSON，并自动用ChatReq 模型进行解析和校验
-    answer = chat(req.question)    # 调用AI大模型函数，传入问题，得到回复
+async def chat_api(req: ChatReq):     # 接收前端传过来的 JSON，并自动用ChatReq 模型进行解析和校验
+    answer = await chat_async(req.question)    # 调用AI大模型函数，传入问题，得到回复
     return {"answer": answer}
 
 """
@@ -55,20 +55,20 @@ def search_api(q: str, k: int=2):
         后把资料连同用户问题一起传给大模型，让他根据资料去回答，并返回引用溯源         
 """
 @app.post("/ask")
-def ask(req: ChatReq):
+async def ask(req: ChatReq):
     # 先检索
     context, metas = search_api(req.question)
    # results = collection.query(query_texts=[req.question], n_results = 2)
    # context = "\n".join(results["documents"][0])
-
+    context_text = "\n\n---\n\n".join(context)
     # 把资料和问题拼进prompt
-    resp = client.chat.completions.create(
+    resp = await client.chat.completions.create(
         model = "deepseek-chat",
         messages = [
             {"role" : "system",
              "content" : "你是公司助手。只能按照下面的参考资料回答；参考资料中若出现与提问用词不同但指向同一事项的表述（如同义词、俗称、正式名），视为资料中已包含相关内容，必须依据它来回答。'最后一天''返程当天''返回当日'均指同一事项。只有在资料中确实不存在任何相关表述时，才可以使用'资料中未提及'。"},
             {"role" : "user",
-             "content" : f"参考资料：\n{context}\n\n问题：{req.question}"}
+             "content" : f"参考资料：\n{context_text}\n\n问题：{req.question}"}
         ]
     )
 
@@ -84,11 +84,15 @@ def ask(req: ChatReq):
         改为了取一块数据直接推给前端一块数据，的流式输出方式，做出优化    
 """
 @app.post("/ask_stream")
-def ask_stream(req: ChatReq):
+async def ask_stream(req: ChatReq):
     docs, metas = search_api(req.question)
     sources = [m.get("source","未知文档") for m in metas]    # 遍历提取字典中"source"对应的value,并放入列表中，如果没找到放入“未知文档”
     sources = list(dict.fromkeys(sources))                 # 利用字典去重列表，且保持原有顺序
-    return StreamingResponse(stream_chat(req.question, docs, sources), media_type="text/plain")
+    async def gen():           #  异步生成器，专门负责“一点点往外吐数据”
+        async for delta in stream_chat_async(req.question, docs, sources):   # ← 加 async for
+            yield f"data: {delta}\n\n"
+        yield "data: [DONE]\n\n"
+    return StreamingResponse(gen(), media_type="text/event-stream")     # 响应格式 SSE流
 
 
 """
@@ -113,8 +117,8 @@ def serve_frontend():
         进行下一轮的思考与行动，从而实现大模型自己决定下一轮做什么的循环
 """
 @app.post("/agent")
-def agent(req: ChatReq):
-    history = load_session(req.session_id)     # 读取session_id会话历史列表
+async def agent(req: ChatReq):
+    history = await load_session(req.session_id)     # 读取session_id会话历史列表
     messages = (
         [{"role": "system", "content": "你是助手，需要计算或查时间调用工具，不要自己猜"}]
         + history
@@ -126,7 +130,7 @@ def agent(req: ChatReq):
     fail_streak = 0              # 连续失败工具调用次数，用于连续失败保护
     for step in range(max_steps):
         # 问大模型要不要调工具，一轮思考 # 非一轮：观察，思考
-        resp = client.chat.completions.create(
+        resp = await client.chat.completions.create(
             model = "deepseek-chat",
             messages = messages,
             tools = tools            # 把外部工具喂进去
@@ -135,7 +139,7 @@ def agent(req: ChatReq):
 
         if not msg.tool_calls:               # 决定这轮不调工具，行动
             answer = msg.content or ""        # 大模型没有给出结语时的兜底保护
-            save_turn(req.session_id, req.question, answer)  # 把这轮问答追加到Redis-key历史消息列表
+            await save_turn(req.session_id, req.question, answer)  # 把这轮问答追加到Redis-key历史消息列表
 
             # 返回最终答复、调用链与推理步数可溯源
             return {"answer": answer, "tool_used": tool_used, "steps": step + 1}
@@ -165,8 +169,8 @@ def agent(req: ChatReq):
     清理 session_id 对应的历史消息列表接口
 """
 @app.delete("/session/{session_id}")
-def clear_session(session_id: str):
-    return {"ok": True, "cleared": clear_history(session_id)}
+async def clear_session(session_id: str):
+    return {"ok": True, "cleared": await clear_history(session_id)}
 
 
 

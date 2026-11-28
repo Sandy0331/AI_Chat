@@ -1,23 +1,23 @@
 import os, time
-from openai import OpenAI
+from openai import AsyncOpenAI
 from dotenv import load_dotenv
 
 
 load_dotenv()     # 从 .env 读 key,并加载到项目环境变量中
 
 # 配置客户端
-client = OpenAI(
+client = AsyncOpenAI(
     api_key = os.getenv("DEEPSEEK_API_KEY"),
     base_url = "https://api.deepseek.com" # DeepSeek 兼容 OpenAI 协议
 )
 
 # 定义大模型对话函数（裸模型对话）
-def chat(question: str) ->str:
-    resp = client.chat.completions.create(
+async def chat_async(question: str) ->str:
+    resp = await client.chat.completions.create(
         model="deepseek-chat",
         messages=[
-        {"role": "system", "content": "你是一个乐于助人的助手，回答简洁"},
-        {"role": "user", "content": question}
+            {"role": "system", "content": "你是一个乐于助人的助手，回答简洁"},
+            {"role": "user", "content": question}
         ],
         temperature=0.7)
     return resp.choices[0].message.content
@@ -27,7 +27,7 @@ def chat(question: str) ->str:
 """
     SSE流式响应大模型对话
 """
-def stream_chat(prompt: str, docs: list, sources: list):
+async def stream_chat_async(prompt: str, docs: list, sources: list):
 
     # 第一步： 先向前端SSE流推引用溯源（不放进LLM中是为了防止大模型幻觉丢失溯源）
     # sources列表转拼接JSON字符串
@@ -38,7 +38,7 @@ def stream_chat(prompt: str, docs: list, sources: list):
     context = "\n".join(docs)
 
     # 把资料和问题拼进prompt
-    stream = client.chat.completions.create(
+    stream = await client.chat.completions.create(
             model="deepseek-chat",
             messages=[
                 {"role": "system",
@@ -48,7 +48,7 @@ def stream_chat(prompt: str, docs: list, sources: list):
             ],
             stream=True        # 关键：打开流式
     )
-    for chunk in stream:
+    async for chunk in stream:                # ← 加 async for
         delta = chunk.choices[0].delta.content    # 逐块取增量文本内容
         if delta:                                 # 必须判空，不然可能为None，或空或报错
             yield delta                           # 取一个往前端推一个
