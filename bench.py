@@ -1,6 +1,6 @@
 import asyncio, time, httpx
 
-URL = "http://127.0.0.1:8000/chat"
+URL = "http://127.0.0.1:8000/agent"
 PAYLOAD = {"question": "年假有几天？"}
 
 async def one(c):

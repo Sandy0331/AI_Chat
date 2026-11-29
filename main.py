@@ -1,13 +1,11 @@
-from idlelib import history
-
 from fastapi import FastAPI
 from pydantic import BaseModel
 from llm import chat_async, client, stream_chat_async
 from fastapi.openapi.docs import get_swagger_ui_html
 from kb import collection
-from tools import tools, tools_map, safe_run
+from tools import tools, safe_run
 from session_store import load_session, save_turn, clear_history
-import json, time, os
+import json, os
 from fastapi.responses import StreamingResponse, FileResponse
 
 # 创建FastAPI实例

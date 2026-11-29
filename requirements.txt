@@ -1,6 +1,7 @@
 fastapi
 uvicorn[standard]
-chromadb
-sentencetransformer
+chromadb==0.5.3
+sentence-transformers
 openai
 python-dotenv
+redis

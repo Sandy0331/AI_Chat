@@ -1,6 +1,10 @@
-import redis.asyncio, json
+import redis.asyncio, json, os
 
-r = redis.asyncio.Redis(host="127.0.0.1", port=6379, db=0, decode_responses=True)
+r = redis.asyncio.Redis(
+    host=os.getenv("REDIS_HOST", "127.0.0.1"),   # 本地跑（不设环境变量）默认走 127.0.0.1，容器里由 compose 注入 `REDIS_HOST=redis`
+    port=int(os.getenv("REDIS_PORT", 6379)),
+    db=0,
+    decode_responses=True)
 
 HISTORY_LIMIT = 10  # 保留最近 10 条（5轮）
 SESSION_TTL = 1800  # 30分钟不活跃过期

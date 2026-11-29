@@ -88,15 +88,8 @@ OpenAI
 ## 快速开始
 
 ```bash
-pip install -r requirements.txt
-# .env 中配置 DEEPSEEK_API_KEY
-uvicorn main:app --reload
+docker compose up -d 
 ```
 
-Redis（会话记忆依赖）：
-
-```bash
-docker run -d --name redis-ai -p 6379:6379 redis:7-alpine
-```
 
 打开 http://127.0.0.1:8000/docs 可直接调试全部接口。
